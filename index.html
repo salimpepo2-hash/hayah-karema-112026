@@ -107,6 +107,8 @@ select:disabled{ background:#f1f3f5; cursor:not-allowed; opacity:.7; }
 
 
 .marker-facility{ background:transparent !important; border:none !important; }
+.pin-labels{ position:absolute; top:0; left:0; width:100%; height:100%; z-index:650; pointer-events:none; overflow:hidden; }
+.pin-label{ position:absolute; top:0; left:0; font-size:11px; font-weight:700; line-height:15px; color:#111111; background:#ffffff; border-radius:4px; padding:1px 6px; white-space:nowrap; direction:rtl; box-shadow:0 1px 3px rgba(0,0,0,.4); display:none; }
 .shape{ display:block; box-shadow:0 1px 3px rgba(0,0,0,.5); }
 .shape-circle{ border-radius:50%; }
 .shape-square{ border-radius:3px; }
@@ -498,6 +500,14 @@ td.oldloc .bad{color:#dc3545}
       <label for="stage-select">المرحلة (حياة كريمة)</label>
       <select id="stage-select"></select>
     </div>
+    <div class="sb-section">
+      <label for="names-select">أسماء المنشآت</label>
+      <select id="names-select">
+        <option value="auto" selected>تلقائي</option>
+        <option value="hide">إخفاء</option>
+        <option value="show">إظهار</option>
+      </select>
+    </div>
     <div class="sb-section sb-legend">
       <div class="lg-head">المرحلة (حياة كريمة)</div>
       <div class="lg-row"><span class="lg-dot" style="background:#E53935"></span> المرحلة الأولى</div>
@@ -533,12 +543,62 @@ const DATA = {"facilities":[{"id":611,"gov":"مطروح","adm":"الحمام","v
 const STAGE_COLOR = {'تنفيذ المرحلة الأولى':'#E53935', 'تنفيذ المرحلة الثانية':'#FFB300'};
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
-const S = {gov:'', adm:'', type:'', stage:''};
+const S = {gov:'', adm:'', type:'', stage:'', names:'auto'};
 const markers = [];
 const MAP = L.map('map', {zoomControl:false}).setView([28.5, 30.5], 7);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'&copy; Esri, Maxar, Earthstar Geographics'}).addTo(MAP);
 L.control.zoom({position:'bottomright'}).addTo(MAP);
 const pins = L.layerGroup().addTo(MAP);
+const labelLayer = L.DomUtil.create('div', 'pin-labels', MAP.getContainer());
+const labelEls = new Map();
+function shortName(n) {
+  return n
+    .replace(/(^|[^ء-ي])(مركز|وحدة|وحده)(?=[^ء-ي]|$)/g, '$1')
+    .replace(/(^|[^ء-ي])(طب|صحة|صحه)\s+(أسرة|اسرة|أسره|اسره)(?=[^ء-ي]|$)/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+}
+const meas = document.createElement('canvas').getContext('2d');
+meas.font = "700 11px Cairo, sans-serif";
+DATA.forEach(f => {
+  f._sn = shortName(f.name);
+  f._sw = Math.min(meas.measureText(f._sn).width + 16, 260);
+  const el = L.DomUtil.create('div', 'pin-label', labelLayer);
+  el.textContent = f._sn;
+  labelEls.set(f.id, el);
+});
+function updateLabels(recalc) {
+  const vs = visible();
+  if (S.names === 'hide') { vs.forEach(f => { labelEls.get(f.id).style.display = 'none'; }); return; }
+  let shown;
+  if (S.names === 'show') {
+    shown = new Set(vs.map(f => f.id));
+  } else {
+    if (recalc || !S._shown) {
+      shown = new Set();
+      const rects = [], sz = MAP.getSize();
+      vs.map(f => ({f, pt: MAP.latLngToContainerPoint([f.lat, f.lon])}))
+        .filter(o => o.pt.x > -60 && o.pt.y > -20 && o.pt.x < sz.x + 60 && o.pt.y < sz.y + 40)
+        .sort((a, b) => a.pt.y - b.pt.y || a.pt.x - b.pt.x)
+        .forEach(o => {
+          const w = o.f._sw;
+          const r = {x1: o.pt.x - w/2, y1: o.pt.y + 9, x2: o.pt.x + w/2, y2: o.pt.y + 28};
+          if (!rects.some(q => r.x1 < q.x2 && r.x2 > q.x1 && r.y1 < q.y2 && r.y2 > q.y1)) { rects.push(r); shown.add(o.f.id); }
+        });
+      S._shown = shown;
+    } else shown = S._shown;
+  }
+  vs.forEach(f => {
+    const el = labelEls.get(f.id);
+    if (!shown.has(f.id)) { el.style.display = 'none'; return; }
+    const pt = MAP.latLngToContainerPoint([f.lat, f.lon]);
+    el.style.display = 'block';
+    el.style.transform = 'translate(' + Math.round(pt.x) + 'px,' + Math.round(pt.y + 9) + 'px) translateX(-50%)';
+  });
+}
+MAP.on('zoomstart', () => { labelLayer.style.visibility = 'hidden'; });
+MAP.on('zoomend moveend', () => { labelLayer.style.visibility = ''; updateLabels(true); });
+MAP.on('move', () => { updateLabels(false); });
+MAP.on('resize', () => { updateLabels(true); });
 
 const match = f =>
   (!S.gov || f.gov === S.gov) && (!S.adm || f.adm === S.adm) &&
@@ -585,6 +645,7 @@ function draw(fit) {
   if (fit && pts.length) MAP.fitBounds(L.latLngBounds(pts).pad(0.05));
   $('status').textContent = list.length + ' منشأة' + (S.gov ? ' — ' + S.gov : '');
   renderTable(list);
+  updateLabels(true);
 }
 
 function renderTable(list) {
@@ -626,17 +687,22 @@ $('gov-select').onchange = e => { S.gov = e.target.value; fillAdmins(); draw(tru
 $('adm-select').onchange = e => { S.adm = e.target.value; draw(true); };
 $('type-select').onchange = e => { S.type = e.target.value; draw(false); };
 $('stage-select').onchange = e => { S.stage = e.target.value; draw(false); };
+$('names-select').onchange = e => { S.names = e.target.value; updateLabels(true); };
 $('reset-btn').onclick = () => {
-  S.gov = S.adm = S.type = S.stage = '';
-  $('gov-select').value = ''; $('type-select').value = ''; $('stage-select').value = '';
+  S.gov = S.adm = S.type = S.stage = ''; S.names = 'auto';
+  $('gov-select').value = ''; $('type-select').value = ''; $('stage-select').value = ''; $('names-select').value = 'auto';
   fillAdmins(); draw(true);
 };
 $('tp-toggle').onclick = () => { $('table-panel').classList.toggle('open'); document.body.classList.toggle('tp-open'); };
 $('tp-close').onclick = () => { $('table-panel').classList.remove('open'); document.body.classList.remove('tp-open'); };
 if (new URLSearchParams(location.search).get('table') === '1') { $('table-panel').classList.add('open'); document.body.classList.add('tp-open'); }
-draw(true);
+draw(!new URLSearchParams(location.search).get('z'));
 const _gp = new URLSearchParams(location.search).get('gov');
 if (_gp) { S.gov = _gp; $('gov-select').value = _gp; fillAdmins(); draw(true); }
+const _nm = new URLSearchParams(location.search).get('names');
+if (_nm) { S.names = _nm; $('names-select').value = _nm; updateLabels(true); }
+const _zz = new URLSearchParams(location.search).get('z');
+if (_zz) { MAP.setView([parseFloat(new URLSearchParams(location.search).get('lat')), parseFloat(new URLSearchParams(location.search).get('lon'))], parseInt(_zz), {animate:false}); }
 const _pp = new URLSearchParams(location.search).get('popup');
 if (_pp) { const _f = DATA.find(x => String(x.id) === _pp); if (_f) { MAP.setView([_f.lat, _f.lon], 12, {animate:false}); _f._mk.openPopup(); } }
 </script>
