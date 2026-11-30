@@ -663,7 +663,7 @@ function renderTable(list) {
         '<td>' + esc(f.scope) + '</td><td>' + esc(f.stage).replace('تنفيذ ', '') + '</td>' + oldCell(f) + '</tr>';
     });
   });
-  $('tp-title').textContent = (S.gov ? S.gov : 'المنشآت') + ' (' + list.length + ')';
+  $('tp-title').textContent = (S.gov ? S.gov + (S.adm ? ' - ' + S.adm : '') : 'المنشآت') + ' (' + list.length + ')';
   $('tp-body').innerHTML = h || '<tr><td colspan="4" class="tp-empty">لا توجد نتائج مطابقة</td></tr>';
   [...$('tp-body').querySelectorAll('tr.row-facility')].forEach(tr => tr.onclick = () => {
     const f = DATA.find(x => x.id == tr.dataset.id); if (!f || !f._mk) return;
